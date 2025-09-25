@@ -1,0 +1,140 @@
+---
+title: Pénzügyi Ökonometria BPM 2025/26 őszi félév
+subtitle: Matching
+author: ""
+date: ""
+output: 
+    html_document:
+        toc: false
+        toc_float: true
+---
+
+
+Olvassuk be R-be a `causality1.csv` nevű file-t.
+
+```{R}
+d <- read.table("causality1.csv", sep = ",", header = TRUE)
+head(d)
+```
+A file 2000 személy (2000 subjects) adatait tartalmazza, az előadás jelöléseinek megfelelően 
+
+ - treatment (x) 
+ - egy confounder-t (nem) 
+ - két potential outcome $y_0$ és $y_1$, melyek a valóságban egyszerre nem megfigyelhetőek 
+
+A változók jelentése: 
+
+- x = az adott személy részesült-e kezelés-ben egy bizonyos betegségre (1 - igen, 0 - nem)
+- y0 es y1 bináris valtozók 
+
+    - 1 ha az adott megfigyelt személy meggyógyult egy adott időszakon belül (gyorsabban, mint magátol gyógyult volna), 
+    - 0 ha nem, azaz a kezelés hatástalan
+
+#### Végezzük el a következő számításokat. 
+
+1\. Számoljuk ki az elméleti ITE, ATE és ATET értékeket, es döntsük el, hogy a kezelés hatásos-e (a változók binárisak, de azért használjunk két-mintás t-próbát ehhez).
+
+ITE kiszámolása és eloszlása:
+```{R}
+ite = d$y1 - d$y0
+table(ite)
+```
+ATE:
+```{R}
+mean(d$y1 - d$y0)
+```
+ATET
+```{R}
+mean(d$y1[d$x==1] - d$y0[d$x==1])
+```
+t-próba:
+```{R}
+t.test(d$y0, d$y1, alternative = "less")
+```
+
+2\. Generaljuk le az $Y$ valtozót, azaz a megfigyelhető kimenetelt (observable outcome).
+
+```{R}
+d$y = d$y1 * (d$x == 1) + d$y0 * (d$x == 0)
+head(d)
+```
+3\. Készitsünk kereszttáblát az $X$ es $Y$ változókból és próbáljuk kontrollálás nelkül megbecsülni az ATE-t. Mi a konklúzi
+```{R}
+prop.table(table(d$x, d$y),1)
+mean(d$y[d$x==1]) - mean(d$y[d$x==0])
+```
+A kereszttábla alapján a kezeltek körében kisebb a gyógyulás valószínűsége, mint a kezeletlenek körében. Az ATE negatívnak (illetve nagyjából nullának) tűnik.
+
+4\. Vonjuk be a `nem` változót az elemzésbe, es számitsuk ki az ATE-t ennek figyelembevételével.
+
+5\. Vizsgáljuk meg a kezelés hatásosságát (két mintás $t$-próba), ezúttal csak a megfigyelhető adatok alapján.
+
+6\. Olvassuk be a `causality3.csv` nevű file-t.
+```{R}
+d <- read.table("causality3.csv", sep = ";", header = TRUE)
+str(d)
+head(d)
+```
+A tábla egy bináris treatment változót tartalmaz, három potenciális confounder-t és egy indikátort (szintén bináris, Y változót) arra nézve, hogy hatott-e a kezelés az adott alanyra (observable outcome). Minden sor egy-egy ember adatait tartalmazza.
+
+a\. Vizsgáljuk meg a válozók eloszlását külön-külön.
+
+b\. Vizsgáljuk meg a \texttt{treatment} és a \texttt{recovery} közti kapcsolatot. Becsüljük meg az ATE-t a szokásos módon, először kontrollálás nélkül.
+
+c\. Vizsgáljuk meg a változók közti kapcsolatokat
+    - először a három lehetséges counfounder közti kapcsolatot
+    - aztán a covariate balance-t, azaz az életkor/nem/jövedelem és a treatment közötti kapcsolatot
+
+d\. Osztályozzuk a három látens változót. Milyen típusúak? Melyikre kéne kontrollálni?
+
+e\. Hogyan kéne a kontrollálást perfect matching módszerrel megoldani? Hány cellát kéne ehhez létrehozni, és hány megfigyelés lenne átlagosan egy cellában?
+
+f\. Becsüljük meg az ATE-t részleges matching-el. Mit csinál a következő kód, hogyan lehet ebből ATE-t számolni?
+```{R}
+# átlag alatt és felet cat
+d$age_cat <- as.integer(d$age > mean(d$age))
+income_cats <- 3
+# 3db income cat
+d$income_cat <- findInterval(d$income, quantile(d$income, 1:(income_cats-1)/income_cats))
+
+tt <- NULL
+for (a in 0:1) for (inc in 0:2) for (s in c("F", "M")) {
+		# kiszűri a csoportokat
+    d1 <- d[d$age_cat == a & d$income_cat == inc & d$sex == s, ]
+    # csoportra hozzáad 
+    tt <- rbind(tt, c(nrow(d1),a,inc,s, sum(d1$treatment), mean(d1$recovered[d1$treatment==1]) - mean(d1$recovered[d1$treatment==0]))) 
+}
+
+tt <- data.frame(tt)
+colnames(tt) <- c("size", "age_cat","inc_cat","sex", "treated", "ATE")
+tt$size <- as.integer(tt$size)
+tt$age_cat <- as.integer(tt$age_cat)
+tt$inc_cat <- as.integer(tt$inc_cat)
+tt$treated <- as.integer(tt$treated)
+tt$ATE <- as.numeric(tt$ATE)
+tt
+
+ATE <- weighted.mean(tt$ATE, tt$size)
+ATE
+```
+
+g\. Becsüljük meg az ATE-t propensity score matching-el.
+
+```{r}
+l_mod <- glm(treatment ~ age + sex + log(income), binomial(),d)
+d_mod <- data.frame(recovered = d$recovered, resid = fitted(l_mod), treatment = d$treatment)
+cats  <- 5
+d_mod$res_cat <- findInterval(d_mod$resid, quantile(d_mod$resid, 1:(cats-1)/cats))
+d_mod$res_cat
+
+tt <- NULL
+for(i in 0:(cats-1)){
+	d1 <- d_mod[d_mod$res_cat == i,]
+  tt <- rbind(tt, c(nrow(d1),i, sum(d1$treatment), mean(d1$recovered[d1$treatment==1]) - mean(d1$recovered[d1$treatment==0]))) 
+}
+colnames(tt) <- c("db","cat","treated", "ATE")
+tt <- as.data.frame(tt)
+tt
+ATE <- weighted.mean(tt$ATE, tt$db)
+ATE
+```

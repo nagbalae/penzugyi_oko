@@ -1,0 +1,112 @@
+---
+title: Pénzügyi Ökonometria BPM 2025/26 őszi félév
+subtitle: Kauzalitás-elemzés
+author: ""
+date: ""
+output: 
+    html_document:
+        toc: true
+        toc_float: true
+---
+
+
+## Potential Outcomes Model
+
+### 1. Feladat
+
+Olvassuk be R-be a `causality1.csv` nevű file-t.
+
+```{R}
+d <- read.table("causality1.csv", sep = ",", header = TRUE)
+head(d)
+```
+A file 2000 személy (2000 subjects) adatait tartalmazza, az előadás jelöléseinek megfelelően 
+
+ - treatment (x) 
+ - egy confounder-t (nem) 
+ - két potential outcome $y_0$ és $y_1$, melyek a valóságban egyszerre nem megfigyelhetőek 
+
+A változók jelentése: 
+
+- x = az adott személy részesült-e kezelés-ben egy bizonyos betegségre (1 - igen, 0 - nem)
+- y0 es y1 bináris valtozók 
+
+    - 1 ha az adott megfigyelt személy meggyógyult egy adott időszakon belül (gyorsabban, mint magátol gyógyult volna), 
+    - 0 ha nem, azaz a kezelés hatástalan
+
+#### Végezzük el a következő számításokat. 
+
+1. Számoljuk ki az elméleti ITE, ATE és ATET értékeket, es döntsük el, hogy a kezelés hatásos-e (a változók binárisak, de azért használjunk két-mintás t-próbát ehhez).
+```{r}
+y0 <- table(d$sex, d$x, d$y0)[,,2]
+y1 <- table(d$sex, d$x, d$y1)[,,2]
+y0
+
+ITE <- d$y1-d$y0
+ATE <- mean(ITE)
+ATE
+ATET <- mean(d$y1[d$x==1] - d$y0[d$x==1])
+ATET
+
+t.test(d$x, ITE)
+t.test(d$y1[d$x==1] - d$y0[d$x==1], ITE)
+```
+2. Generaljuk le az $Y$ valtozót, azaz a megfigyelhető kimenetelt (observable outcome).
+```{r}
+d$y <- ifelse(d$x == 1, d$y1, d$y0)
+
+```
+3. Készitsünk kereszttáblát az $X$ es $Y$ változókból és próbáljuk kontrollálás nelkül megbecsülni az ATE-t. Mi a konklúzió?
+```{r}
+table(d$x, d$y, dnn = c("X","Y"))
+
+E_ATE <- mean(mean(d[d$x == 1,]$y)- mean(d[d$x == 0,]$y))
+E_ATE
+```
+4. Vonjuk be a `nem` változót az elemzésbe, es számitsuk ki az ATE-t ennek figyelembevételével.
+```{r}
+E_ATE_m <- mean(mean(d[d$x == 1& d$sex=="M",]$y)- mean(d[d$x == 0& d$sex=="M",]$y))
+E_ATE_f <- mean(mean(d[d$x == 1& d$sex=="F",]$y)- mean(d[d$x == 0& d$sex=="F",]$y))
+U_ATE <- c(table(d$sex)/nrow(d))%*% c(E_ATE_f, E_ATE_m)
+```
+5. Vizsgáljuk meg a kezelés hatásosságát (két mintás $t$-próba), ezúttal csak a megfigyelhető adatok alapján.
+
+```{r}
+t.test(d$y)
+
+```
+### 2. Feladat
+
+Tegyük fel, hogy van egy táblánk, aminek első két oszlopa az $X$ és az $Y$ változókat tartalmazza, az összes többi pedig az összes confounder változót egész számokként kódolva. Írjunk kódot, ami elkészíti az ATE becslését az összes lehetséges confounder kombináció (cella) figyelembevételével, és leáll, ha olyan cellát talál, amiben vagy a kezelt vagy a kontrollcsoportból nincs legalább $K$ darab megfigyelés (ahol $K$ egy pozitív egész paraméter). Generáljunk egy ennek megfelelő adattáblát és teszteljük le a függvényt.
+
+
+```{r}
+aggregate(d[,-1], y ~ x + sex, mean)
+calc_ita <- function(df, x = "x", y = "y", c = NULL, K = 10){
+	# x = "x"
+	# y = "y"
+	# c = c("sex")
+	fmla <- as.formula(paste(y, ifelse(is.null(c), paste(x, sep = "+", collapse = "+"), 
+																		 paste(x,c, sep = "+", collapse = "+")), sep = "~"))
+	res_tab <- aggregate(df, fmla, sum)
+	if(((res_tab[[y]] < K) |> sum() ) > 0)
+		errorCondition("Van olyan csoport amiben túl kevés a megfigyelés!")
+	res_tab
+	
+	
+}
+calc_ita(d, c("sex", "y1", "y0"))
+
+props <- aggregate(d, y ~ x + sex, mean)
+combs_v <- (unique(props[,-c(1,ncol(props))]))
+combs <- ifelse(is.null(dim(combs_v)), length(combs_v), nrow(combs_v))
+help_mat <- matrix(0,nrow(props),ncol = combs, byrow = T)
+for(i in 1:combs){
+	help_mat[c(i*2-1,i*2),i] <- c(-1,1)
+}
+by_cats <-  props$y %*% help_mat
+cat_props <- aggregate(d, 1 ~ sex, sum)/nrow(d)
+ITE <- by_cats %*% t(t(cat_props))
+ITE
+
+```
